@@ -243,6 +243,78 @@ def test_rejects_custom_rewrite_that_changes_ast(monkeypatch: pytest.MonkeyPatch
         format_code("value = 1\n")
 
 
+LONG_GENERATOR_CALL: str = (
+    "def check(named):\n"
+    "    name: bytes = next(named.events[index + 1].payload for index in range(len(named.events) - 1) "
+    "if named.events[index].event_id == 65 and named.events[index].payload == pack(\"<H\", 2) "
+    "and named.events[index + 1].event_id == 193)\n"
+    "    return name\n"
+)
+
+
+def test_keeps_calls_inside_a_long_preserved_generator_call_single_line() -> None:
+    """
+    The sole generator argument keeps its call as written; expanding len()/pack() for the line length used to break
+    that line, fold back on the next pass and never stop.
+    """
+    assert format_code(LONG_GENERATOR_CALL) == LONG_GENERATOR_CALL
+
+
+def test_settles_calls_expanded_inside_a_preserved_generator_call() -> None:
+    source: str = (
+        "def check(named):\n"
+        "    name: bytes = next(named.events[index + 1].payload for index in range(len(\n"
+        "        named.events,\n"
+        "    ) - 1) if named.events[index].event_id == 65 and named.events[index].payload == pack(\n"
+        "        \"<H\",\n"
+        "        2,\n"
+        "    ) and named.events[index + 1].event_id == 193)\n"
+        "    return name\n"
+    )
+    formatted: str = format_code(source)
+    assert format_code(formatted) == formatted
+
+
+def test_still_expands_a_dense_call_inside_a_preserved_generator_call() -> None:
+    """
+    Density, unlike the line length, belongs to the nested call itself.
+    """
+    source: str = "total = sum(build(alpha=1, beta=2, gamma=3, delta=4, epsilon=5) for item in items)\n"
+    assert format_code(source) == (
+        "total = sum(build(\n"
+        "    alpha=1,\n"
+        "    beta=2,\n"
+        "    gamma=3,\n"
+        "    delta=4,\n"
+        "    epsilon=5,\n"
+        ") for item in items)\n"
+    )
+
+
+def test_a_layout_cycle_settles_on_the_same_member_from_either_side(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from yngfmt import layout_policy
+
+    # Two rewrites that undo each other stand in for any rule without a fixed point.
+    flip: dict[str, str] = {
+        "value = (1)\n": "value = ( 1 )\n",
+        "value = ( 1 )\n": "value = (1)\n",
+    }
+    monkeypatch.setattr(
+        layout_policy,
+        "_layout_targets",
+        lambda source: [SimpleNamespace(start_offset=0, end_offset=len(source))],
+    )
+    monkeypatch.setattr(
+        layout_policy,
+        "_replacement",
+        lambda source, target: flip[source],
+    )
+    assert layout_policy.normalize_layout("value = (1)\n") == "value = ( 1 )\n"
+    assert layout_policy.normalize_layout("value = ( 1 )\n") == "value = ( 1 )\n"
+
+
 def test_is_idempotent() -> None:
     source: str = "data={'name':'test'}\nvalue=data[\"name\"]\n"
     formatted_source: str = format_code(source)

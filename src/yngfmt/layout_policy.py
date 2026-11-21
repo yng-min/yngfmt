@@ -765,12 +765,25 @@ def _replacement(source: str, target: _LayoutTarget) -> str | None:
     return _expanded_delimiters(source=source, target=target)
 
 
+def _cycle_rank(source: str) -> tuple[int, str]:
+    return (source.count("\n"), source)
+
+
 def normalize_layout(source: str) -> str:
     """
     Apply the shared canonical layout to calls, definitions, dictionaries, and sequences.
+
+    Where the policy has no fixed point its passes cycle: inside a preserved generator call, expanding one nested call
+    for the line length shortens the line and the next pass folds another back. Every start that reaches the cycle
+    settles on the same member, the one with the fewest lines and then the smallest text, so the result stays stable.
     """
     current_source: str = source
+    history: list[str] = []
     while True:
+        if current_source in history:
+            cycle: list[str] = history[history.index(current_source):]
+            return min(cycle, key=_cycle_rank)
+        history.append(current_source)
         candidates: list[tuple[int, int, str]] = []
         for target in _layout_targets(source=current_source):
             replacement: str | None = _replacement(source=current_source, target=target)
