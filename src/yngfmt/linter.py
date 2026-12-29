@@ -238,9 +238,30 @@ def _subscript_uses_dictionary_key_quote(node: ast.Subscript) -> bool:
     return not name[:1].isupper()
 
 
-def _subscript_string_positions(tree: ast.AST) -> set[tuple[int, int]]:
+def _ast_lines(source: str) -> list[str]:
+    """
+    Split only where the parser does; ``str.splitlines`` also splits on form feeds and U+2028.
+    """
+    return re.split(r"\r\n|\r|\n", source)
+
+
+def _character_column(line: str, byte_column: int) -> int:
+    """
+    Convert an AST column, which counts UTF-8 bytes, to a character column.
+    """
+    return len(line.encode("utf-8")[:byte_column].decode("utf-8"))
+
+
+def _subscript_string_positions(source: str, tree: ast.AST) -> set[tuple[int, int]]:
+    lines: list[str] = _ast_lines(source=source)
     return {
-        (node.slice.lineno, node.slice.col_offset)
+        (
+            node.slice.lineno,
+            _character_column(
+                line=lines[node.slice.lineno - 1],
+                byte_column=node.slice.col_offset,
+            ),
+        )
         for node in ast.walk(tree)
         if isinstance(node, ast.Subscript)
         and _subscript_uses_dictionary_key_quote(node=node)
@@ -252,7 +273,7 @@ def _subscript_string_positions(tree: ast.AST) -> set[tuple[int, int]]:
 def _check_tokens(source: str, path: Path, tree: ast.AST) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
     docstrings: set[tuple[int, int]] = _docstring_positions(tree)
-    subscripts: set[tuple[int, int]] = _subscript_string_positions(tree)
+    subscripts: set[tuple[int, int]] = _subscript_string_positions(source=source, tree=tree)
 
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if token.type != tokenize.STRING:
@@ -300,7 +321,7 @@ def _check_tokens(source: str, path: Path, tree: ast.AST) -> list[Diagnostic]:
 
 def _check_subscript_quotes(source: str, path: Path, tree: ast.AST) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
-    lines: list[str] = source.splitlines()
+    lines: list[str] = _ast_lines(source=source)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Subscript) or not _subscript_uses_dictionary_key_quote(node=node):
             continue
@@ -311,13 +332,14 @@ def _check_subscript_quotes(source: str, path: Path, tree: ast.AST) -> list[Diag
             and slice_node.lineno == slice_node.end_lineno
         ):
             continue
-        segment: str = lines[slice_node.lineno - 1][slice_node.col_offset : slice_node.end_col_offset]
-        if not segment.startswith("'"):
+        line: str = lines[slice_node.lineno - 1]
+        column: int = _character_column(line=line, byte_column=slice_node.col_offset)
+        if not line.startswith("'", column):
             diagnostics.append(
                 Diagnostic(
                     path=path,
                     line=slice_node.lineno,
-                    column=slice_node.col_offset + 1,
+                    column=column + 1,
                     code="YNG103",
                     message="dictionary key access must use single quotes",
                 ),

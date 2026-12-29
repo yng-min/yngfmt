@@ -4,6 +4,8 @@ Tests for style guide linter rules.
 
 from pathlib import Path
 
+import pytest
+
 from yngfmt.formatter import format_code
 
 from yngfmt.linter import ResultConfig, lint_code
@@ -44,6 +46,32 @@ class ExampleService:
 def test_reports_quote_and_key_access_rules() -> None:
     source = "message = 'hello'\nvalue = data[\"name\"]\n"
     assert _codes(source=source) == ["YNG101", "YNG103"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "message = f\"이름: {data['name']}\"\n",
+        "message = f\"{data['name']} 이름 {data['name']}\"\n",
+        "message = f\"이름 {data['이름']} {data['name']}\"\n",
+        "message = f\"😀 é {data['name']}\"\n",
+        "message = f\"\"\"이름\n  이름 {data['name']}\n\"\"\"\n",
+        "process(\"이름\", data['name'])\n",
+        "separator = \"\u2028\"\nprocess(\"이름\", data['name'])\n",
+    ],
+)
+def test_accepts_dictionary_key_after_non_ascii_text(source: str) -> None:
+    assert _codes(source=source) == []
+
+
+def test_reports_dictionary_key_quote_after_non_ascii_text_at_its_character_column() -> None:
+    source = "message = \"이름\" + data[\"name\"]\n"
+    assert [(item.code, item.column) for item in _diagnostics(source=source)] == [("YNG103", source.index("\"name\"") + 1)]
+
+
+def test_reports_single_quoted_string_next_to_dictionary_key_after_non_ascii_text() -> None:
+    source = "process(\"이름\", data['name'], 'value')\n"
+    assert _codes(source=source) == ["YNG101"]
 
 
 def test_reports_docstring_delimiter_layout() -> None:
